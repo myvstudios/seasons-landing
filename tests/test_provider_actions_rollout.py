@@ -821,6 +821,75 @@ class ProviderActionsRolloutTests(unittest.TestCase):
             self.assertRegex(evidence["evidenceSha256"], r"^[0-9a-f]{64}$")
             self.assertNotIn("OLD SECRET STEP", output.read_text(encoding="utf-8"))
 
+    def test_verify_requires_the_exact_regional_start_redirect(self):
+        with TemporaryDirectory() as directory:
+            temporary = Path(directory)
+            plan, fixture, responses = minimal_readback_case(temporary)
+            release_path = temporary / "safe-release.json"
+            release = json.loads(release_path.read_text())
+            del release["sealSha256"]
+            root = "https://www.paramountplus.com/"
+            release["schemaVersion"] = 5
+            release["startDestinations"]["531"] = {"GB": root + "gb/", "IT": root + "it/"}
+            origin = "https://getseasons.app/provider-actions"
+            for region, location in (("GB", root + "gb/"), ("IT", root + "it/"), ("CA", None)):
+                release["publicSupportedPairs"].append([region, 531])
+                identity = dict(release="safe-release", region=region, provider=531)
+                responses[f"{origin}/cancel/531/{region}/"] = response(200, **identity)
+                responses[f"{origin}/start/531/{region}/"] = response(
+                    302 if location else 200, location=location, **identity
+                )
+            release["sealSha256"] = hashlib.sha256(ROLLOUT.canonical_json(release)).hexdigest()
+            write_json(release_path, release)
+            output = temporary / "evidence.json"
+
+            def verify():
+                write_json(fixture, responses)
+                ROLLOUT.verify("production", plan, fixture, output, None, None, 1, 5)
+
+            gb = f"{origin}/start/531/GB/"
+            correct = responses[gb]
+            for wrong in (root, root + "it/"):
+                with self.subTest(wrong=wrong):
+                    responses[gb] = response(
+                        302, release="safe-release", region="GB", provider=531, location=wrong
+                    )
+                    with self.assertRaisesRegex(ROLLOUT.RolloutError, "redirect location"):
+                        verify()
+                    self.assertFalse(output.exists())
+            responses[gb] = response(404, body="This Seasons link is not available")
+            with self.assertRaisesRegex(ROLLOUT.RolloutError, "status did not match"):
+                verify()
+            self.assertFalse(output.exists())
+            responses[gb] = correct
+            verify()
+            self.assertEqual(json.loads(output.read_text())["verifiedActionPairs"], 4)
+
+    def test_verify_rejects_invalid_or_legacy_regional_maps(self):
+        with TemporaryDirectory() as directory:
+            temporary = Path(directory)
+            plan, fixture, _ = minimal_readback_case(temporary)
+            release_path = temporary / "safe-release.json"
+            release = json.loads(release_path.read_text())
+            output = temporary / "evidence.json"
+            root = "https://www.netflix.com/"
+            for version, value in (
+                (2, {"GB": root}), (3, {"GB": root}), (4, {"GB": root}),
+                (5, {"GB": root, "gb": root}), (5, {"GB": root, "US": root}),
+                (5, {"GB": "http://www.netflix.com/"}), (5, {}),
+                (5, {"GB": root + "?country=GB"}), (5, {"GB": None}),
+                (5, "http://www.netflix.com/"),
+            ):
+                with self.subTest(version=version, value=value):
+                    del release["sealSha256"]
+                    release["schemaVersion"] = version
+                    release["startDestinations"] = {"8": value}
+                    release["sealSha256"] = hashlib.sha256(ROLLOUT.canonical_json(release)).hexdigest()
+                    write_json(release_path, release)
+                    with self.assertRaisesRegex(ROLLOUT.RolloutError, "start destination"):
+                        ROLLOUT.verify("production", plan, fixture, output, None, None, 1, 5)
+                    self.assertFalse(output.exists())
+
     def test_verify_fails_closed_when_pair_identity_is_missing(self):
         with TemporaryDirectory() as directory:
             temporary = Path(directory)

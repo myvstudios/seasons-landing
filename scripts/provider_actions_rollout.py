@@ -8,6 +8,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -1098,6 +1099,46 @@ def load_release(path: Path) -> dict[str, object]:
     return release
 
 
+def validate_start_location(location: object) -> None:
+    if not isinstance(location, str):
+        raise RolloutError("release start destination is invalid")
+    try:
+        url = urlsplit(location)
+    except ValueError as error:
+        raise RolloutError("release start destination is invalid") from error
+    if (
+        url.scheme != "https"
+        or not url.hostname
+        or url.netloc != url.hostname
+        or url.hostname.endswith(".")
+        or url.query
+        or url.fragment
+        or url.geturl() != location
+        or any(character.isspace() or not character.isprintable() for character in location)
+    ):
+        raise RolloutError("release start destination is invalid")
+
+
+def validate_regional_destinations(
+    destinations: dict[str, object], pairs: list[tuple[str, int]]
+) -> None:
+    regions: dict[str, set[str]] = {}
+    for region, provider in pairs:
+        regions.setdefault(str(provider), set()).add(region)
+    for provider, target in destinations.items():
+        if provider not in regions:
+            raise RolloutError("release start destination provider is unsupported")
+        if isinstance(target, str):
+            validate_start_location(target)
+            continue
+        if not isinstance(target, dict) or not target:
+            raise RolloutError("release start destination is invalid")
+        for region, location in target.items():
+            if not re.fullmatch(r"[A-Z]{2}", region) or region not in regions[provider]:
+                raise RolloutError("release start destination region is unsupported")
+            validate_start_location(location)
+
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, request, file_pointer, code, message, headers, url):
         return None
@@ -1305,6 +1346,9 @@ def verify(
     destinations = release.get("startDestinations")
     if not isinstance(destinations, dict):
         raise RolloutError("release needs start destinations")
+    regional_starts = release.get("schemaVersion") == 5
+    if regional_starts:
+        validate_regional_destinations(destinations, pairs)
     raw_guides = release.get("publishedGuides")
     if not isinstance(raw_guides, list):
         raise RolloutError("release needs published guides")
@@ -1422,6 +1466,8 @@ def verify(
                     f"{provider}/{region}/"
                 )
         destination = destinations.get(str(provider))
+        if regional_starts and isinstance(destination, dict):
+            destination = destination.get(region)
         if destination is not None and not isinstance(destination, str):
             raise RolloutError("release start destination is invalid")
         start_observation, _, _ = observe(
