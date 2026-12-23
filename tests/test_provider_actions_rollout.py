@@ -689,17 +689,16 @@ class ProviderActionsRolloutTests(unittest.TestCase):
             )
             output = temporary / "activation.json"
 
-            result = run_tool(
-                "activate",
-                "--plan",
-                str(plan),
-                "--pin",
-                str(pin),
-                "--output",
-                str(output),
-            )
-
-            self.assertEqual(result.returncode, 0, result.stderr)
+            argv = [
+                str(TOOL), "activate", "--plan", str(plan),
+                "--pin", str(pin), "--output", str(output),
+            ]
+            with (
+                patch.object(sys, "argv", argv),
+                patch.object(ROLLOUT.subprocess, "run", wraps=subprocess.run) as run,
+            ):
+                self.assertEqual(ROLLOUT.main(), 0)
+            self.assertEqual([call.kwargs["timeout"] for call in run.call_args_list], [300, 2700])
             evidence = json.loads(output.read_text(encoding="utf-8"))
             self.assertEqual(evidence["status"], "verified")
             self.assertEqual(evidence["releaseId"], "release-7")
@@ -1309,8 +1308,12 @@ class ProviderActionsRolloutTests(unittest.TestCase):
                 ROLLOUT.rollback("predecessor", control, current_pin, target_pin, readback_plan, None, output, 16, 20.0)
             self.assertFalse(order.exists())
             write_json(target_pin, authorized_pin)
-            with patch.object(ROLLOUT, "verify", side_effect=live_verify):
+            with (
+                patch.object(ROLLOUT, "verify", side_effect=live_verify),
+                patch.object(ROLLOUT.subprocess, "run", wraps=subprocess.run) as run,
+            ):
                 ROLLOUT.rollback("predecessor", control, current_pin, target_pin, readback_plan, None, output, 16, 20.0)
+            self.assertEqual([call.kwargs["timeout"] for call in run.call_args_list], [2700, 300])
 
             evidence = json.loads(output.read_text(encoding="utf-8"))
             self.assertEqual(evidence["operation"], "rollback-executed")

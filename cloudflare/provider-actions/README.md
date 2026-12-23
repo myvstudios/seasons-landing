@@ -59,3 +59,11 @@ pair. If that pair is unavailable, deploy `wrangler.safe-baseline.toml`. After
 either action, test the full canonical matrix and confirm unrelated GitHub Pages
 URLs remain unchanged. Removing the routes is containment, not proof of a
 successful rollback.
+
+The rollout tool waits up to 45 minutes for Fly to activate or roll back a
+backend release and check every canonical response. Worker changes still time
+out after five minutes. If the Fly command times out, the remote process may
+still be running and the active release may already have changed. Before
+retrying, check the remote process, the active release and the Worker routes.
+Once the process has stopped, capture fresh control state and repeat the full
+readback to determine whether recovery is needed.

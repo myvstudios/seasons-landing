@@ -47,6 +47,8 @@ INVALID_PATHS = {
     ),
 }
 PRODUCTION_ORIGIN = "https://getseasons.app"
+# Fly runs the full canonical readback before the release operator returns.
+BACKEND_OPERATOR_TIMEOUT_SECONDS = 45 * 60
 STAGING_ORIGIN = (
     "https://seasons-provider-actions-router-staging.teomatteo89.workers.dev"
 )
@@ -784,7 +786,7 @@ def activate(plan_path: Path, pin_path: Path, output: Path) -> None:
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         check=False,
-        timeout=300,
+        timeout=BACKEND_OPERATOR_TIMEOUT_SECONDS,
     )
     if completed.returncode != 0:
         raise RolloutError(f"backend activation failed with exit {completed.returncode}")
@@ -950,7 +952,7 @@ def rollback(
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             check=False,
-            timeout=300,
+            timeout=BACKEND_OPERATOR_TIMEOUT_SECONDS,
         )
         if completed.returncode != 0:
             raise RolloutError(f"backend rollback failed with exit {completed.returncode}")
